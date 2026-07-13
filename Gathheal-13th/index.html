@@ -2816,13 +2816,16 @@
         const dots = dotsWrap.querySelectorAll(".dot");
 
         let focus = 0;
-        let psMuted = false; // unmuted first time by default
+        let userWantsMuted = false; // default: play WITH sound (unmuted)
+        let audioUnlocked = false;  // becomes true after the first real user gesture
         let inView = false;
 
+        // Icon reflects the video's actual audible state (true muted vs. sounding)
         function updateMuteIcon() {
-          muteBtn.innerHTML = psMuted
-            ? '<i class="fa-solid fa-volume-xmark"></i>'
-            : '<i class="fa-solid fa-volume-high"></i>';
+          const audible = videos[focus] && !videos[focus].muted;
+          muteBtn.innerHTML = audible
+            ? '<i class="fa-solid fa-volume-high"></i>'
+            : '<i class="fa-solid fa-volume-xmark"></i>';
         }
 
         function posFor(i) {
@@ -2847,17 +2850,21 @@
               return;
             }
             v.currentTime = 0;
-            v.muted = psMuted;
+            // Try to honour the "unmuted by default" intent
+            v.muted = userWantsMuted;
             const playPromise = v.play();
             if (playPromise) {
-              playPromise.catch(() => {
-                // Unmuted autoplay blocked by the browser — fall back to muted playback
-                if (!psMuted) {
-                  psMuted = true;
+              playPromise.then(() => {
+                updateMuteIcon();
+              }).catch(() => {
+                // Unmuted autoplay was blocked (no user gesture yet). Keep the user's
+                // intent intact but fall back to muted playback for now — the audio
+                // switches on automatically at the first tap (see unlockAudio below).
+                if (!userWantsMuted) {
                   v.muted = true;
-                  updateMuteIcon();
-                  v.play().catch(() => { /* still blocked, user can tap mute/unmute */ });
+                  v.play().catch(() => { /* still blocked, user can tap to play */ });
                 }
+                updateMuteIcon();
               });
             }
           });
@@ -2887,21 +2894,29 @@
           s.addEventListener("click", () => { if (i !== focus) goTo(i); });
         });
 
-        muteBtn.addEventListener("click", () => {
-          psMuted = !psMuted;
-          videos[focus].muted = psMuted;
+        // Explicit user control. Toggle relative to what the icon actually shows, so a
+        // tap always does the intuitive thing even if the video is in a forced-mute
+        // fallback (muted on screen but userWantsMuted still false).
+        muteBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          audioUnlocked = true; // tapping the button is itself a user gesture
+          const v = videos[focus];
+          userWantsMuted = !v.muted; // currently muted -> unmute; currently audible -> mute
+          v.muted = userWantsMuted;
+          if (!userWantsMuted && v.paused && inView) v.play().catch(() => {});
           updateMuteIcon();
         });
 
         // Browsers only allow unmuted autoplay after a real user gesture on the page.
-        // The scroll-triggered autoplay below has no such gesture, so it silently falls
-        // back to muted. The moment the visitor taps/clicks anywhere, unmute the video
-        // that's currently in focus so playback matches the "unmuted by default" intent.
-        function unlockAudio() {
+        // The scroll-triggered autoplay has no such gesture, so it silently falls back
+        // to muted. The moment the visitor taps/clicks anywhere (other than the mute
+        // button, which owns its own toggle), honour the unmuted-by-default intent.
+        function unlockAudio(e) {
+          audioUnlocked = true;
+          if (e && e.target.closest && e.target.closest("#psMute")) return;
           const v = videos[focus];
-          if (psMuted) {
-            psMuted = false;
-            v.muted = false;
+          if (!userWantsMuted && v.muted) {
+            v.muted = false; // now allowed — turn the sound on
             updateMuteIcon();
           }
           if (v.paused && inView) v.play().catch(() => {});
